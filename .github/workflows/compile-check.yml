@@ -1,0 +1,127 @@
+name: Compile Check
+
+# Opens the project in a batch-mode Editor on the self-hosted runner and fails if packages don't resolve or the
+# scripts don't compile, with each compiler error as an annotation on its file and line.
+#
+# Pull requests from outside contributors wait for approval before they run (Settings → Actions → General):
+# never approve one you haven't read, above all one that changes .github/, as it would run on the runner host.
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+concurrency:
+  group: compile-check-${{ github.ref }}
+  # A newer push to the same branch or PR replaces a check still waiting or running.
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile (Unity, batch mode)
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 30
+
+    env:
+      UNITY_NON_INTERACTIVE: '1'
+      UNITY_NO_BANNER: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Keep the untracked Library/ folder between runs on the self-hosted runner;
+          # the default `git clean -ffdx` would wipe it and force a full reimport.
+          clean: false
+          persist-credentials: false
+
+      - name: Read Unity Editor version
+        id: unity-version
+        run: |
+          version="$(awk -F': ' '/^m_EditorVersion:/ {gsub(/\r/, "", $2); print $2}' ProjectSettings/ProjectVersion.txt)"
+          if [[ -z "$version" ]]; then
+            echo "::error file=ProjectSettings/ProjectVersion.txt::Could not read m_EditorVersion."
+            exit 1
+          fi
+          echo "Unity Editor version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install the Unity CLI (first run only)
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if [[ -x "$HOME/.local/bin/unity" ]]; then
+            echo "Unity CLI already installed."
+          else
+            curl -fsSL https://unity.com/install.sh | bash
+          fi
+
+      - name: Install the Unity Editor (once per version)
+        env:
+          UNITY_VERSION: ${{ steps.unity-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if compgen -G "$HOME/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity" >/dev/null; then
+            echo "Unity ${UNITY_VERSION} already installed."
+          else
+            unity install "$UNITY_VERSION" --yes
+          fi
+
+      - name: Import and compile
+        env:
+          UNITY_VERSION: ${{ steps.unity-version.outputs.version }}
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/unity-compile.log"
+          # A cancelled run can leave an Editor holding the project lock.
+          pkill -f -i -- "-projectPath[= ]$PWD( |$)" 2>/dev/null || true
+
+          "$HOME/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity" \
+            -batchmode -nographics -quit \
+            -projectPath "$PWD" \
+            -logFile "$log"
+          status=$?
+
+          # Compiler errors as annotations, e.g. "Assets/Foo.cs(10,27): error CS0234: message".
+          errors="$(grep -E '^[^ ]+\.cs\([0-9]+,[0-9]+\): error CS[0-9]+: ' "$log" | sort -u || true)"
+          if [[ -n "$errors" ]]; then
+            while IFS= read -r line; do
+              if [[ $line =~ ^([^\(]+)\(([0-9]+),([0-9]+)\):\ error\ (CS[0-9]+):\ (.*)$ ]]; then
+                echo "::error file=${BASH_REMATCH[1]},line=${BASH_REMATCH[2]},col=${BASH_REMATCH[3]},title=${BASH_REMATCH[4]}::${BASH_REMATCH[5]}"
+              fi
+            done <<<"$errors"
+            {
+              echo "### ❌ Scripts don't compile"
+              echo '```'
+              echo "$errors"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          if grep -q 'An error occurred while resolving packages' "$log"; then
+            echo "::error file=Packages/manifest.json::Packages failed to resolve."
+            grep -A8 'An error occurred while resolving packages' "$log"
+            exit 1
+          fi
+
+          if (( status != 0 )); then
+            echo "::error::Unity exited with code $status. Last lines of its log:"
+            tail -n 40 "$log"
+            exit "$status"
+          fi
+
+          warnings="$(grep -cE '^[^ ]+\.cs\([0-9]+,[0-9]+\): warning CS[0-9]+: ' "$log" | head -1 || true)"
+          echo "### ✅ Compiles (${warnings:-0} compiler warning lines)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Compiles."
