@@ -12,6 +12,7 @@ Copy this kit over the root of your Unity 6.7 project:
 | Path | Purpose |
 | --- | --- |
 | `.github/workflows/record-clip.yml` | The workflow (one `record` job). |
+| `.github/workflows/compile-check.yml` | Compile check on pull requests and pushes to `main`: a batch-mode import on the runner, compiler errors as annotations. |
 | `Assets/AutoClip/` | The generic recorder package: `AutoClipRunner`, `AutoPlayer` base, `RandomInputAutoPlayer` fallback, `ClipProbe`, `ClipReport`, fixed-step capture, and `Editor/AutoClipSession`. Don't edit; it's shared code. |
 | `Assets/AutoClipPlayers/` | Your per-scene AutoPlayers and probes (no asmdef, so they can call game code). `ExampleAutoPlayer.cs` is a template. |
 | `tools/autoclip/scenes.txt` | Scenes to record, one path per line (`path@variant` for an extra clip). |
@@ -22,6 +23,7 @@ Copy this kit over the root of your Unity 6.7 project:
 | `tools/autoclip/clip-clock.sh` | In CI only: rewrites `Time.unscaled*`/`realtimeSinceStartup` reads to `AutoClip.ClipTime` so wall-clock timing follows game time in fixed-step clips. |
 | `tools/autoclip/review/review_clips.py` | Claude review + Discord posting. `review/reference/<Scene_Path>.jpg` holds a known-good frame per scene (optional). |
 | `tools/autoclip/review/scene_coverage.py` | Reports changed `.unity` scenes that are neither recorded nor ignored. |
+| `tools/autoclip/setup-runner.sh` | Sets up the self-hosted runner under an unprivileged user (see Runner host). |
 
 Also add `tools/autoclip/review/__pycache__/` to `.gitignore`.
 
@@ -45,9 +47,14 @@ Also add `tools/autoclip/review/__pycache__/` to `.gitignore`.
    `com.unity.modules.unitywebrequest` module: without them packages fail to resolve, or `InstantReplay.Suite.Sharing`
    is missing. A project whose manifest lists no built-in modules (some templates) needs that module added.
 2. Open the project once in Unity 6.7 and make sure it compiles; commit the `.meta` files Unity creates.
-3. Edit `scenes.txt` (the default lists `Assets/Scenes/SampleScene.unity`), rename/adapt `ExampleAutoPlayer.cs`
+3. Turn off the startup "Packages with Errors" warning: in `ProjectSettings/PackageManagerSettings.asset`, set
+   `oneTimePackageErrorsPopUpShown: 1` (add it under `oneTimeWarningShown` if missing), and commit it. Unity shows
+   this modal warning on a project's first windowed open, likely for the unsigned `org.nuget` packages; it blocks the
+   Editor, so AutoClip waits for an Editor that never stays ready. It is what the warning's "Dismiss Forever" button
+   saves; the Package Manager window still lists the issues.
+4. Edit `scenes.txt` (the default lists `Assets/Scenes/SampleScene.unity`), rename/adapt `ExampleAutoPlayer.cs`
    or delete it (scenes without an AutoPlayer get random gamepad input).
-4. If the default branch isn't `main`, change `branches:` and `DEFAULT_BRANCH` in the workflow.
+5. If the default branch isn't `main`, change `branches:` and `DEFAULT_BRANCH` in the workflow.
 
 ## Secrets (Settings → Secrets and variables → Actions)
 
