@@ -73,18 +73,19 @@ systemctl disable "$unit" >/dev/null 2>&1 || true
 # Defence in depth on top of the separate user: hide every other home folder, keep /usr, /boot and /etc
 # read-only, give the jobs their own /tmp (Xvfb and the Editor share it, as they run in the same service),
 # and block privilege gain (sudo, setuid binaries).
+# Not set, because they stop the Editor from starting: GTK loads images through glycin, which runs its loaders
+# in an unprivileged bwrap sandbox. ProtectKernelTunables and ProtectKernelLogs cover parts of /proc, so the
+# kernel refuses bwrap's fresh /proc mount, and RestrictSUIDSGID's seccomp filter also breaks bwrap. GTK then
+# aborts ("Loader process exited early") and the Editor exits within seconds of opening.
 mkdir -p "/etc/systemd/system/$unit.d"
 cat > "/etc/systemd/system/$unit.d/hardening.conf" <<EOF
 [Service]
 NoNewPrivileges=yes
-RestrictSUIDSGID=yes
 ProtectHome=tmpfs
 BindPaths=$RUNNER_HOME
 ProtectSystem=full
 PrivateTmp=yes
-ProtectKernelTunables=yes
 ProtectKernelModules=yes
-ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 LockPersonality=yes
