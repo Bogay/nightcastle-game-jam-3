@@ -79,6 +79,7 @@ MonoBehaviour:
       - rid: 5198069244851650565
       - rid: 8283164531539050496
       - rid: 8283164531539050497
+      - rid: 8223893311263604738
     m_RuntimeSettings:
       m_List: []
   m_AssetVersion: 14
@@ -528,6 +529,11 @@ MonoBehaviour:
       data:
         version: 1
         m_UseExposure: 0
+    - rid: 8223893311263604738
+      type: {class: URPLightFalloffSettings, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
+      data:
+        m_Version: 1
+        m_LightFalloffMode: 0
     - rid: 8283164531539050496
       type: {class: UpscalerReactiveMaskResources, ns: UnityEngine.Rendering, asm: Unity.RenderPipelines.Core.Runtime}
       data:
