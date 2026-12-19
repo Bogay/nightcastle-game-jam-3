@@ -62,12 +62,20 @@ All optional: a channel without a webhook just isn't posted to (clips are still 
 
 ## Runner host (self-hosted, Linux x64)
 
+`tools/autoclip/setup-runner.sh` does the setup on an Arch host. From a checkout of the game repo:
+
 ```bash
-sudo pacman -S --needed xorg-server-xvfb vulkan-swrast ffmpeg jq uv
+sudo REG_TOKEN="$(gh api -X POST repos/OWNER/REPO/actions/runners/registration-token --jq .token)" \
+  bash tools/autoclip/setup-runner.sh
 ```
 
-- Register a runner for the game repo (Settings → Actions → Runners) and run it as a regular user, as a service
-  (`sudo ./svc.sh install <user>`). Labels: `self-hosted, Linux, X64`.
+It installs the host packages (`xorg-server-xvfb vulkan-swrast ffmpeg jq uv git`), creates an unprivileged
+`autoclip` user, registers the runner under it (labels `self-hosted, Linux, X64`) and installs it as a systemd
+service that hides other users' home folders and blocks privilege gain. It doesn't start the service: it prints
+the Unity steps to run as `autoclip` first, then the command that starts it.
+
+- The runner runs any workflow code the repo pushes, as its own user. Keep it off your own account, and on a public
+  repo require approval for workflows from outside contributors' pull requests (Settings → Actions → General).
 - The runner's user needs an activated Unity license (`unity auth login`, then `unity license activate` or sign in
   once in the Editor) and accepted Editor terms (`unity terms accept <version>`).
 - The Unity CLI and the Editor version in `ProjectSettings/ProjectVersion.txt` are installed on first run if
