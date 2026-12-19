@@ -1,0 +1,19 @@
+{
+    "name": "AutoClip",
+    "rootNamespace": "AutoClip",
+    "references": [
+        "InstantReplay",
+        "InstantReplay.Suite",
+        "InstantReplay.Suite.Sharing.Discord",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

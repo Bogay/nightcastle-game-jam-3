@@ -1,0 +1,6 @@
+# Scenes recorded by the Record Gameplay Clip workflow, one project-relative path per line.
+# Each scene gets its own clip and Discord post, in this order. Blank lines and # comments are ignored.
+# path@variant records another clip of the scene, played by the AutoPlayer registered for that variant
+# (AutoPlayerForScene(..., Variant = "name")) to show one feature.
+# A manual run can override this list with its `scenes` input.
+Assets/Scenes/SampleScene.unity

@@ -1,0 +1,6 @@
+# Scenes the "Scenes changed but not recorded" notice never reports (see review/scene_coverage.py), one
+# project-relative path or glob per line (* also matches /). Blank lines and # comments are ignored.
+# Add a scene here when it is not worth a clip; add it to scenes.txt instead to record it.
+
+# Scene templates, not scenes.
+Assets/Settings/Scenes/*

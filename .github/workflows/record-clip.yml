@@ -1,0 +1,324 @@
+name: Record Gameplay Clip
+
+# Records a clip of each scene in tools/autoclip/scenes.txt after every push to the default branch, has Claude
+# review the clips, and posts them to Discord. Runs inside the game repo itself; see tools/autoclip/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      scenes:
+        description: 'Comma-separated scene paths (or path@variant) to record (default: tools/autoclip/scenes.txt)'
+        required: false
+        default: ''
+        type: string
+      comment:
+        description: 'What the clips show, in the header of the Discord messages (defaults to the commit message)'
+        required: false
+        default: ''
+        type: string
+      max_seconds:
+        description: 'Maximum clip duration in seconds'
+        required: false
+        default: '30'
+        type: string
+      channel:
+        description: 'Discord channel to post to (pushes always post to public)'
+        required: false
+        default: 'test'
+        type: choice
+        options:
+          - test
+          - public
+
+# One recording at a time; a push during a recording waits, and only the newest waiting push is recorded.
+concurrency:
+  group: record-gameplay-clip-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  DEFAULT_BRANCH: main
+  AUTOCLIP_DIR: tools/autoclip
+  # Game view rendering size while recording. AutoClip records at the screen size capped to 1280 wide, so this
+  # is also the clip size. Without it the Game view is a panel of the editor's 1000x600 window under Xvfb.
+  CLIP_WIDTH: 1280
+  CLIP_HEIGHT: 720
+
+jobs:
+  record:
+    name: Record clip (${{ github.sha }})
+    # Self-hosted Linux runner with a Unity license activated for the runner's user. One-time host setup:
+    #   sudo pacman -S --needed xorg-server-xvfb vulkan-swrast ffmpeg jq uv
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+
+    env:
+      UNITY_NON_INTERACTIVE: '1'
+      UNITY_NO_BANNER: '1'
+      # Kept on the runner host, outside the workspace, so no state commits go into the game's history:
+      # the last recorded commit, streaks of expected features the clips missed, changed scenes already reported.
+      STATE_DIR: ${{ github.workspace }}/../.autoclip-state
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Scene coverage compares with the last recorded commit, so fetch the history.
+          fetch-depth: 0
+          # Keep the untracked Library/ folder between runs on the self-hosted runner;
+          # the default `git clean -ffdx` would wipe it and force a full reimport.
+          clean: false
+          persist-credentials: false
+
+      - name: Prepare the checkout for recording
+        run: |
+          set -euo pipefail
+          mkdir -p "$STATE_DIR"
+          # Add any package AutoClip needs that the project lacks (the project's own versions win). Edits only
+          # this checkout; the next checkout restores the tracked manifest.
+          manifest=Packages/manifest.json
+          missing="$(jq -r --slurpfile ours "$AUTOCLIP_DIR/packages.json" \
+            '($ours[0].dependencies | keys) - (.dependencies | keys) | .[]' "$manifest")"
+          if [[ -n "$missing" ]]; then
+            echo "::warning::Adding packages missing from Packages/manifest.json for this run: ${missing//$'\n'/, }. Commit them to skip this."
+            jq --slurpfile ours "$AUTOCLIP_DIR/packages.json" \
+              '.dependencies = ($ours[0].dependencies + .dependencies)' "$manifest" > "$RUNNER_TEMP/manifest.json"
+            mv "$RUNNER_TEMP/manifest.json" "$manifest"
+          fi
+          # Wall-clock timing in the game's scripts (UI, typing text, springs) would run several times too fast in
+          # a clip recorded in game time; make it follow game time while recording (see clip-clock.sh). Also edits
+          # only this checkout.
+          bash "$AUTOCLIP_DIR/clip-clock.sh" . Assets/AutoClip
+
+      - name: Read Unity Editor version
+        id: unity-version
+        run: |
+          version="$(awk -F': ' '/^m_EditorVersion:/ {gsub(/\r/, "", $2); print $2}' ProjectSettings/ProjectVersion.txt)"
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not parse m_EditorVersion from ProjectSettings/ProjectVersion.txt"
+            exit 1
+          fi
+          echo "Unity Editor version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check host prerequisites
+        run: |
+          set -euo pipefail
+          missing=()
+          for cmd in Xvfb ffmpeg ffprobe jq git curl uv; do
+            command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing on the runner host: ${missing[*]}. Install with: sudo pacman -S --needed xorg-server-xvfb vulkan-swrast ffmpeg jq uv"
+            exit 1
+          fi
+
+      - name: Install the Unity CLI (first run only)
+        run: |
+          set -euo pipefail
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if [[ -x "$HOME/.local/bin/unity" ]]; then
+            echo "Unity CLI already installed."
+          else
+            curl -fsSL https://unity.com/install.sh | bash
+          fi
+
+      - name: Install the Unity Editor (once per version)
+        env:
+          UNITY_VERSION: ${{ steps.unity-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The editor persists on the self-hosted runner; skip the multi-GB install when it is already on disk.
+          if compgen -G "$HOME/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity" >/dev/null; then
+            echo "Unity ${UNITY_VERSION} already installed."
+          else
+            unity install "$UNITY_VERSION" --yes
+          fi
+
+      - name: Preflight diagnostic
+        run: unity doctor || true
+
+      - name: Import assets in batch mode
+        env:
+          UNITY_VERSION: ${{ steps.unity-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Importing in the windowed editor under Xvfb is slow (seconds per texture); batch mode with no graphics
+          # is fast. Do any (re)import here, so the editor opened below finds Library/ up to date. Fails early on
+          # script compile errors.
+          "$HOME/Unity/Hub/Editor/${UNITY_VERSION}/Editor/Unity" \
+            -batchmode -nographics -quit \
+            -projectPath "$PWD" \
+            -logFile "$RUNNER_TEMP/unity-import.log"
+
+      - name: Start virtual display (Xvfb)
+        run: |
+          # A cancelled run on the persistent runner can leave the old display behind.
+          pkill -f '^Xvfb :99( |$)' 2>/dev/null || true
+          rm -f /tmp/.X99-lock
+          Xvfb :99 -screen 0 1920x1080x24 -ac +extension GLX +render -noreset >"$RUNNER_TEMP/xvfb.log" 2>&1 &
+          xvfb_pid=$!
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=1" >> "$GITHUB_ENV"
+          echo "XVFB_PID=${xvfb_pid}" >> "$GITHUB_ENV"
+          sleep 2
+          kill -0 "$xvfb_pid"
+
+      - name: Open Unity Editor and wait until ready
+        env:
+          # AutoClip only saves the clips: "Review and post the clips" posts them. Set here, since the Editor reads
+          # its environment when it starts, not when a later step asks it to record.
+          AUTOCLIP_POST: '0'
+        run: |
+          set -euo pipefail
+          unity open . --args "-force-glcore -logFile $RUNNER_TEMP/unity-editor.log"
+          # Right after startup the editor may reload its scripts, which drops the CLI's connection mid-wait
+          # (exit 6) or right after it reported ready. Wait until it is ready and still ready a little later.
+          for attempt in 1 2 3 4 5; do
+            if unity status --until-ready --project-path "$PWD" --timeout 600; then
+              sleep 15
+              if unity status --until-ready --project-path "$PWD" --timeout 60; then exit 0; fi
+            fi
+            echo "::warning::The editor was not ready yet (attempt ${attempt}); waiting again."
+            sleep 10
+          done
+          echo "::error::The editor did not stay ready."
+          exit 1
+
+      - name: Set the Game view resolution
+        run: |
+          set -euo pipefail
+          unity command script eval \
+            --code "UnityEditor.PlayModeWindow.SetViewType(UnityEditor.PlayModeWindow.PlayModeViewTypes.GameView); UnityEditor.PlayModeWindow.SetCustomRenderingResolution(${CLIP_WIDTH}, ${CLIP_HEIGHT}, \"AutoClip\"); uint w, h; UnityEditor.PlayModeWindow.GetRenderingResolution(out w, out h); return w + \"x\" + h;" \
+            --result-only
+
+      - name: Clear clips from previous runs
+        run: |
+          set -euo pipefail
+          # AutoClip (InstantReplay) saves under Application.persistentDataPath, which outlives the workspace.
+          data_path="$(unity command script eval --code 'return UnityEngine.Application.persistentDataPath;' --result-only | jq -r .)"
+          clip_dir="${data_path}/InstantReplay/Recordings"
+          echo "Clips are saved to ${clip_dir}"
+          rm -rf "$clip_dir"
+          echo "CLIP_DIR=${clip_dir}" >> "$GITHUB_ENV"
+
+      - name: Record gameplay clips
+        id: record
+        env:
+          UNITY_PROJECT_PATH: ${{ github.workspace }}
+          INPUT_SCENES: ${{ inputs.scenes }}
+          INPUT_COMMENT: ${{ inputs.comment }}
+          MAX_SECONDS: ${{ inputs.max_seconds || '30' }}
+          # Record in game time (smooth, silent), for runners that cannot render the game in real time;
+          # 0 records in real time with sound.
+          AUTOCLIP_FIXED_STEP: '1'
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_SCENES" ]]; then
+            IFS=',' read -ra entries <<< "$INPUT_SCENES"
+          else
+            mapfile -t entries < "$AUTOCLIP_DIR/scenes.txt"
+          fi
+          scenes=()
+          for entry in "${entries[@]}"; do
+            entry="${entry%%#*}"
+            entry="${entry#"${entry%%[![:space:]]*}"}"
+            entry="${entry%"${entry##*[![:space:]]}"}"
+            if [[ -n "$entry" ]]; then scenes+=("$entry"); fi
+          done
+          if (( ${#scenes[@]} == 0 )); then
+            echo "::error::No scenes to record."
+            exit 1
+          fi
+
+          comment="$INPUT_COMMENT"
+          if [[ -z "$comment" ]]; then
+            comment="$(git log -1 --pretty='%s (%an)')"
+          fi
+          # The Discord messages name the repo and link the commit themselves (see "Review and post the clips").
+          { echo "AUTOCLIP_COMMENT<<AUTOCLIP_EOF"; echo "$comment"; echo "AUTOCLIP_EOF"; } >> "$GITHUB_ENV"
+
+          # The Editor records the scenes in turn, carrying on past a failed one; the script exits non-zero when
+          # any scene failed.
+          bash "$AUTOCLIP_DIR/record-clip.sh" "${GITHUB_REPOSITORY}: ${comment}" "$MAX_SECONDS" "${scenes[@]}"
+
+      # Claude looks at frames of each clip before it is posted: a clip that looks broken (a shader the software
+      # renderer can't draw, a frozen game, ...) goes to the test channel with the reason, never to the public one.
+      - name: Review and post the clips
+        id: review
+        if: (success() || failure()) && steps.record.outcome != 'skipped'
+        env:
+          CHANNEL: ${{ github.event_name == 'push' && 'public' || inputs.channel || 'test' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AUTOCLIP_WEBHOOK_PUBLIC: ${{ secrets.AUTOCLIP_DISCORD_WEBHOOK }}
+          AUTOCLIP_WEBHOOK_TEST: ${{ secrets.AUTOCLIP_DISCORD_WEBHOOK_TEST }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/autoclip-status.json"
+          if [[ ! -f $status ]]; then
+            echo "::warning::No clips were recorded; nothing to post."
+            exit 0
+          fi
+          uv run --quiet "$AUTOCLIP_DIR/review/review_clips.py" \
+            --status "$status" --comment "${AUTOCLIP_COMMENT:-}" --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --run-url "$RUN_URL" --channel "$CHANNEL" --misses "$STATE_DIR/feature-misses.json"
+
+      # The clips show only the scenes in scenes.txt. List the scenes changed since the last recorded commit that
+      # they do not record (nor scenes-ignore.txt names) in the job summary, and post each one to the test channel
+      # the first time, so a feature added elsewhere is not missed. Only a report: it never fails the run.
+      - name: Report changed scenes the clips do not record
+        if: (success() || failure()) && github.ref_name == env.DEFAULT_BRANCH
+        continue-on-error: true
+        env:
+          AUTOCLIP_WEBHOOK_TEST: ${{ secrets.AUTOCLIP_DISCORD_WEBHOOK_TEST }}
+        run: |
+          set -euo pipefail
+          base="$(sed -n 1p "$STATE_DIR/last-recorded-sha" 2>/dev/null | tr -d "[:space:]" || true)"
+          if [[ -z "$base" ]]; then
+            echo "No commit recorded before: nothing to compare."
+            exit 0
+          fi
+          python3 "$AUTOCLIP_DIR/review/scene_coverage.py" --game-dir . \
+            --from "$base" --to "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --scenes "$AUTOCLIP_DIR/scenes.txt" --ignore "$AUTOCLIP_DIR/scenes-ignore.txt" \
+            --state "$STATE_DIR/scene-notices.json"
+
+      - name: Close Unity Editor and stop Xvfb
+        if: always()
+        run: |
+          unity close . --timeout 60 --force || true
+          # Nothing is torn down for us on a persistent runner: make sure no editor for this project survives into
+          # the next run. Case-insensitive, because `unity open` passes -projectpath in lower case.
+          pkill -f -i -- "-projectPath[= ]$PWD( |$)" 2>/dev/null || true
+          if [[ -n "${XVFB_PID:-}" ]]; then
+            kill "$XVFB_PID" 2>/dev/null || true
+          fi
+
+      - name: Upload Unity Editor log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unity-editor-log-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/unity-import.log
+            ${{ runner.temp }}/unity-editor.log
+          if-no-files-found: ignore
+
+      - name: Upload recorded clip artifact
+        if: always() && env.CLIP_DIR != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: gameplay-clip-${{ github.sha }}
+          path: ${{ env.CLIP_DIR }}/*.mp4
+          if-no-files-found: warn
+
+      - name: Record last processed commit SHA
+        if: success() && github.ref_name == env.DEFAULT_BRANCH
+        run: echo "$GITHUB_SHA" > "$STATE_DIR/last-recorded-sha"

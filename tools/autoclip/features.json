@@ -1,0 +1,3 @@
+{
+  "//": "Game features each scene's clip (or variant, scene@variant) is expected to show; a missing one is a warning in the job summary, not a reason to hold the clip back. Names are reported by ClipProbes and AutoPlayers with report.Feature(name, used). Example: \"Assets/Scenes/SampleScene.unity\": [\"jump\"]"
+}

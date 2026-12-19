@@ -1,0 +1,18 @@
+{
+    "name": "AutoClip.Editor",
+    "rootNamespace": "AutoClip.Editor",
+    "references": [
+        "AutoClip"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
