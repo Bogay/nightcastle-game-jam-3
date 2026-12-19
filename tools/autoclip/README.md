@@ -27,15 +27,23 @@ Also add `tools/autoclip/review/__pycache__/` to `.gitignore`.
 
 ## One-time project setup
 
-1. Add the packages (the workflow adds missing ones per run with a warning, but commit them):
+1. Add the packages and the scoped registry (the workflow adds missing ones per run with a warning, but commit
+   them):
    ```bash
-   jq --slurpfile ours tools/autoclip/packages.json \
-     '.dependencies = ($ours[0].dependencies + .dependencies)' Packages/manifest.json > /tmp/m.json \
+   jq --slurpfile ours tools/autoclip/packages.json '
+     .dependencies = ($ours[0].dependencies + .dependencies)
+     | (.scopedRegistries // []) as $mine
+     | .scopedRegistries = $mine + [($ours[0].scopedRegistries // [])[] | select(.url as $u | $mine | all(.url != $u))]
+     | if .scopedRegistries == [] then del(.scopedRegistries) else . end' Packages/manifest.json > /tmp/m.json \
      && mv /tmp/m.json Packages/manifest.json
    ```
    `com.unity.pipeline` is pinned to `1.0.0-pre.1` from the old project; on Unity 6.7 prefer
    `unity pipeline install` in the project folder, which picks a compatible version, then drop that line from
-   `packages.json`. InstantReplay comes from GitHub (`CyberAgentGameEntertainment/InstantReplay#release`).
+   `packages.json`. InstantReplay comes from GitHub (`CyberAgentGameEntertainment/InstantReplay#release`). Its
+   dependencies (`org.nuget.system.io.pipelines`, `org.nuget.system.threading.channels`) come from the UnityNuGet
+   scoped registry, and its Discord sharing assembly, which `AutoClipRunner` uses, compiles only with the
+   `com.unity.modules.unitywebrequest` module: without them packages fail to resolve, or `InstantReplay.Suite.Sharing`
+   is missing. A project whose manifest lists no built-in modules (some templates) needs that module added.
 2. Open the project once in Unity 6.7 and make sure it compiles; commit the `.meta` files Unity creates.
 3. Edit `scenes.txt` (the default lists `Assets/Scenes/SampleScene.unity`), rename/adapt `ExampleAutoPlayer.cs`
    or delete it (scenes without an AutoPlayer get random gamepad input).

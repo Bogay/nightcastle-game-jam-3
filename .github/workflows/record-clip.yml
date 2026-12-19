@@ -80,15 +80,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$STATE_DIR"
-          # Add any package AutoClip needs that the project lacks (the project's own versions win). Edits only
-          # this checkout; the next checkout restores the tracked manifest.
+          # Add any package or scoped registry AutoClip needs that the project lacks (the project's own versions
+          # and registries win). Edits only this checkout; the next checkout restores the tracked manifest.
           manifest=Packages/manifest.json
-          missing="$(jq -r --slurpfile ours "$AUTOCLIP_DIR/packages.json" \
-            '($ours[0].dependencies | keys) - (.dependencies | keys) | .[]' "$manifest")"
+          missing="$(jq -r --slurpfile ours "$AUTOCLIP_DIR/packages.json" '
+            (($ours[0].dependencies | keys) - (.dependencies | keys))
+            + ([($ours[0].scopedRegistries // [])[].url] - [(.scopedRegistries // [])[].url] | map("registry " + .))
+            | .[]' "$manifest")"
           if [[ -n "$missing" ]]; then
-            echo "::warning::Adding packages missing from Packages/manifest.json for this run: ${missing//$'\n'/, }. Commit them to skip this."
-            jq --slurpfile ours "$AUTOCLIP_DIR/packages.json" \
-              '.dependencies = ($ours[0].dependencies + .dependencies)' "$manifest" > "$RUNNER_TEMP/manifest.json"
+            echo "::warning::Adding what Packages/manifest.json lacks for this run: ${missing//$'\n'/, }. Commit it to skip this."
+            jq --slurpfile ours "$AUTOCLIP_DIR/packages.json" '
+              .dependencies = ($ours[0].dependencies + .dependencies)
+              | (.scopedRegistries // []) as $mine
+              | .scopedRegistries = $mine + [($ours[0].scopedRegistries // [])[] | select(.url as $u | $mine | all(.url != $u))]
+              | if .scopedRegistries == [] then del(.scopedRegistries) else . end' "$manifest" > "$RUNNER_TEMP/manifest.json"
             mv "$RUNNER_TEMP/manifest.json" "$manifest"
           fi
           # Wall-clock timing in the game's scripts (UI, typing text, springs) would run several times too fast in
