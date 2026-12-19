@@ -228,6 +228,12 @@ def main() -> int:
                 if clip:
                     clip.posted = channel
                     print(f"{clip.name}: posted to the {channel} channel")
+            except NoWebhook as error:
+                # A channel without a webhook just isn't posted to; the clip is still uploaded as an artifact.
+                what = clip.name if clip else f"the {channel} channel's header"
+                print(f"{what}: not posted: {error}")
+                if clip:
+                    clip.posted = f"not posted: {error}"
             except RuntimeError as error:
                 errors += 1
                 what = clip.name if clip else f"the {channel} channel's header"
@@ -249,6 +255,8 @@ def main() -> int:
             continue
         try:
             post_to_discord("test", f"⚠️ {notice}", None)
+        except NoWebhook:
+            pass  # Already printed as a warning above.
         except RuntimeError as error:
             errors += 1
             print(f"::error::feature notice: {error}")
@@ -433,12 +441,16 @@ def reference_name(scene: str) -> str:
     return name.replace("/", "_")
 
 
+class NoWebhook(RuntimeError):
+    """The channel has no webhook configured: skip it, it is not a failure."""
+
+
 def post_to_discord(channel: str, message: str, clip: Path | None) -> None:
     """Posts a message, with the clip attached when there is one."""
     webhook = os.environ.get(f"AUTOCLIP_WEBHOOK_{channel.upper()}", "").strip()
     if not webhook:
         # Never fall back to the other channel: a test clip must not reach the public one.
-        raise RuntimeError(f"no webhook for the {channel} channel")
+        raise NoWebhook(f"no webhook for the {channel} channel")
     if clip and clip.stat().st_size > MAX_UPLOAD_BYTES:
         raise RuntimeError(f"{clip.name} is larger than Discord's {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit")
     payload = json.dumps({"content": message[:2000], "allowed_mentions": {"parse": []}})
