@@ -1,10 +1,26 @@
 # 拯救世界的按鈕？｜V9 資料夾與素材索引
 
+## Unity 6.7 主專案
+
+**專案名稱是 `nightcastle-game-jam-3`。** GitHub Desktop 和 Unity Hub 都選儲存庫根目錄。主場景是 [Main.unity](./Assets/RiftGame/Scenes/Main.unity)，主程式是 [RiftGame.cs](./Assets/RiftGame/Scripts/RiftGame.cs)。根目錄的 `RiftBoss_v9.html` 是獨立網頁版。
+
+1. 安裝 Unity **6000.7.1f1** 和 Git，確認終端機能執行 `git --version`。第一次開啟請連網，讓 Unity 下載套件。即使從 GitHub 下載 ZIP，錄影工具仍會用 Git 取得 Instant Replay。
+2. 複製儲存庫或解壓縮後，在 Unity Hub 加入同時含有 `Assets`、`Packages`、`ProjectSettings` 的資料夾。等套件與素材匯入完成。
+3. 開啟 [Main.unity](./Assets/RiftGame/Scenes/Main.unity)，按 ▶ Play，在 Game 視窗按空白鍵進房間。用數字鍵 1～4 選角色，再按空白鍵出發。詳細操作見 [Unity-V9.md](./Unity-V9.md)。
+
+**快速確認**　開始跑酷後應有背景音樂。收集 6 顆星會自動變身 4.5 秒。星翼和赤焰各有一台賽車，小雪變白狐，鈴鈴變黑白貓。按 Esc 回房間換人。若沒聽到音樂，請確認 Game 視窗沒有靜音，再以 M 切換遊戲聲音。
+
+**Unity 素材**　[Art](./Assets/RiftGame/Resources/Rift/Art/) 放角色、魔王與場景，[Motion](./Assets/RiftGame/Resources/Rift/Motion/) 放動作與變身圖集。[Music](./Assets/RiftGame/Resources/Rift/Music/) 收錄 4 首內建配樂、2 個音效，以及水母姆提供的《第三關主場音樂－聖誕節》和 3 段《變身》。
+
+**確認配樂**　在房間點「配樂」，第三關前、後段應顯示「聖誕節版」，女王變身應顯示「已載入三段」。遊戲直接播放本機音檔，不需要登入 Suno。兩首原版主場曲的預留檔名見 [第三關與女王配樂](./Unity-V9.md#第三關與女王配樂)。
+
+## 網頁版
+
 **想直接玩**　下載後用 Chrome 或 Edge 開啟 [RiftBoss_v9.html](./RiftBoss_v9.html)。按空白鍵進入房間，選好角色再按空白鍵出發。遊戲中按空白鍵跳躍，按 Esc 回房間。
 
-**想修改素材**　從 [RiftBoss_v9/assets/](./RiftBoss_v9/assets/) 開始。V9 的 25 張 PNG、5 張 WebP 和 5 支 MP4 都放在這裡。下方依遊戲用途分類，點檔名就能查看原檔。
+**網頁素材**　從 [RiftBoss_v9/assets/](./RiftBoss_v9/assets/) 開始。V9 的 25 張 PNG、5 張 WebP 和 5 支 MP4 都放在這裡。下方依遊戲用途分類，點檔名就能查看原檔。兩個版本的素材各自載入，修改其中一邊不會同步到另一邊。
 
-**想找音樂**　[音樂與音效](#音樂與音效) 列出內建配樂的程式位置，以及三首 Suno 原曲的檔名和放置方式。這份離線版可以播放合成配樂，尚未包含三首原曲的 MP3。
+**網頁版配樂**　[音樂與音效](#音樂與音效) 列出合成配樂的程式位置和三首 Suno 原曲的檔名。單檔 HTML 尚未內嵌三首原曲，也不會載入 Unity 的 `Resources` 資料夾。
 
 ## 專案目錄
 
@@ -14,7 +30,9 @@
 | [RiftBoss_v9/](./RiftBoss_v9/) | 網頁版原始碼、素材與開發工具。網頁入口是 [index.html](./RiftBoss_v9/index.html)。 |
 | [RiftBoss_v9/assets/](./RiftBoss_v9/assets/) | 圖片、動作圖集、施法動圖、影片及選配音樂。保留檔名大小寫與所在位置。 |
 | [RiftBoss_v9/checks/](./RiftBoss_v9/checks/) | 自動測試，涵蓋角色動作、關卡、魔王、重生與音樂。 |
-| [Assets/](./Assets/) | Unity 專案的場景、設定與錄影相關資源。修改網頁版美術時請用上方的 `RiftBoss_v9/assets/`。 |
+| [Assets/RiftGame/](./Assets/RiftGame/) | Unity 遊戲的主場景、C# 程式、美術、字型、過場與音樂。 |
+| [ArtSource/Dash/](./ArtSource/Dash/) | 四人變身的透明 WebP 原檔。更新動畫時請依 [轉檔說明](./Unity-V9.md#四位角色的加速變身) 重建圖集，並一併提交 PNG 和對應的 `.meta`。 |
+| [Assets/AutoClip/](./Assets/AutoClip/)、[Assets/AutoClipPlayers/](./Assets/AutoClipPlayers/) | 團隊既有的錄影工具及自動遊玩範例。 |
 | [Packages/](./Packages/)、[ProjectSettings/](./ProjectSettings/) | Unity 套件清單及專案設定。 |
 | [tools/](./tools/)、[.github/workflows/](./.github/workflows/) | 專案錄影、發行及自動化工作流程。 |
 
@@ -77,7 +95,7 @@
 
 ## 音樂與音效
 
-V9 沒有獨立的 `music/` 資料夾。離線配樂由 [run.js](./RiftBoss_v9/run.js) 的 `chaseTheme` 即時合成，提示音與震動音效可查 `tone`、`pulseSound`。[music.js](./RiftBoss_v9/music.js) 管理選曲、換曲和女王變身樂段。片頭與四支魔王短片均無音軌。
+Unity 版的曲目與檔名見 [第三關與女王配樂](./Unity-V9.md#第三關與女王配樂)。下表適用於網頁版。網頁版的離線配樂由 [run.js](./RiftBoss_v9/run.js) 的 `chaseTheme` 即時合成，提示音與震動音效可查 `tone`、`pulseSound`。[music.js](./RiftBoss_v9/music.js) 管理選曲、換曲和女王變身樂段。片頭與四支魔王短片均無音軌。
 
 下面三首原曲需要另外取得。要讓夥伴離線聽到原曲，請依表格命名並放進 [RiftBoss_v9/assets/](./RiftBoss_v9/assets/)，再重新打包。
 
