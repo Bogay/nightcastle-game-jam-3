@@ -44,12 +44,17 @@ if [[ -n "$(git status --porcelain)" && ${ALLOW_DIRTY:-0} != 1 ]]; then
 fi
 version="$(git describe --tags --always --dirty)"
 
-echo "==> Building WebGL ($version)"
+build_log="$project_dir/Logs/publish-webgl.log"
+echo "==> Building WebGL ($version); Unity's log: ${build_log#"$project_dir/"}"
 rm -rf "$output"
-build_args=(--profile "$profile" --output "$output" --no-provenance)
+build_args=(--profile "$profile" --output "$output" --no-provenance --no-tail --log-file "$build_log")
 if [[ ${ALLOW_DIRTY:-0} == 1 ]]; then build_args+=(--allow-dirty-build); fi
-unity --no-banner build "$project_dir" "${build_args[@]}"
-[[ -f "$output/index.html" ]] || die "the build finished but $output/index.html is missing."
+if ! unity --no-banner build "$project_dir" "${build_args[@]}"; then
+  echo "--- last lines of $build_log:" >&2
+  tail -n 40 "$build_log" >&2 || true
+  die "the WebGL build failed; the full log is $build_log"
+fi
+[[ -f "$output/index.html" ]] || die "the build finished but $output/index.html is missing (log: $build_log)."
 
 if [[ ${DRY_RUN:-0} == 1 ]]; then
   echo "==> DRY_RUN=1: built $output, not pushed."
@@ -58,5 +63,5 @@ fi
 
 echo "==> Pushing to $target:$channel"
 butler push "$output" "$target:$channel" --userversion "$version"
-butler status "$target:$channel"
 echo "==> Published $version: https://${target%%/*}.itch.io/${target#*/}"
+echo "    itch.io processes the build for a minute; check it with: butler status $target:$channel"
